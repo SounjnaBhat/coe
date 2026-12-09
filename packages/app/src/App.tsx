@@ -23,7 +23,17 @@ import {
   localizeWeatherCondition,
   calculateStageFromSowingDate
 } from './translations';
-import { syncFarmerProfile, fetchFarmerProfile, logChatMessage, signOutSupabase } from './supabase';
+import {
+  AUTH_STORAGE_KEY,
+  GUEST_SESSION_KEY,
+  clearUserClientCaches,
+  createEmptyProfile,
+  createGuestProfile,
+  fetchAuthenticatedFarmerProfile,
+  logChatMessage,
+  signOutSupabase,
+  syncFarmerProfile
+} from './supabase';
 import { fetchLiveWeather, type WeatherData } from './weather';
 import { Capacitor } from '@capacitor/core';
 
@@ -180,7 +190,7 @@ interface Message {
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // Remember login for 30 days
 
 function hasValidSession(profile: UserProfileData): boolean {
-  if (!profile.isLoggedIn) return false;
+  if (!profile.isLoggedIn || profile.isGuest || !profile.farmerId) return false;
   if (profile.loginExpiresAt && Date.now() > profile.loginExpiresAt) return false;
   return true;
 }
@@ -188,43 +198,43 @@ function hasValidSession(profile: UserProfileData): boolean {
 export default function App() {
   const [userProfile, setUserProfile] = useState<UserProfileData>(() => {
     try {
-      const saved = localStorage.getItem('holamaatu_user');
-      if (saved) {
-        const parsed = JSON.parse(saved);
+      const savedAuth = localStorage.getItem(AUTH_STORAGE_KEY);
+      if (savedAuth) {
+        const parsed = JSON.parse(savedAuth);
         if (parsed && typeof parsed === 'object') {
           if (parsed.farmerId === 'f_001' && parsed.phone === '9876543210') {
-            localStorage.removeItem('holamaatu_user');
+            localStorage.removeItem(AUTH_STORAGE_KEY);
+          } else if (hasValidSession(parsed)) {
+            return { ...parsed, isGuest: false };
           } else {
-            if (parsed.loginExpiresAt && Date.now() > parsed.loginExpiresAt) {
-              const expired = { ...parsed, isLoggedIn: false };
-              localStorage.setItem('holamaatu_user', JSON.stringify(expired));
-              return expired;
-            }
-            return parsed;
+            localStorage.removeItem(AUTH_STORAGE_KEY);
           }
         }
       }
+      const savedGuest = sessionStorage.getItem(GUEST_SESSION_KEY);
+      if (savedGuest) {
+        const parsedGuest = JSON.parse(savedGuest);
+        if (parsedGuest && typeof parsedGuest === 'object' && parsedGuest.isGuest) {
+          return { ...createGuestProfile(), ...parsedGuest, isLoggedIn: false, isGuest: true };
+        }
+      }
     } catch {}
-    return {
-      farmerId: '',
-      name: '',
-      email: '',
-      phone: '',
-      location: 'Dharwad',
-      stage: 'Sowing',
-      soil: 'Black Soil',
-      sowingDate: '',
-      isLoggedIn: false,
-    };
+    return createEmptyProfile();
   });
 
+  const isAuthenticated = Boolean(userProfile.isLoggedIn && !userProfile.isGuest && userProfile.farmerId);
+  const isGuestMode = Boolean(!isAuthenticated && userProfile.isGuest);
+  const hasAppAccess = isAuthenticated || isGuestMode;
+
   const [activeTab, setActiveTab] = useState<'home' | 'chat' | 'profile' | 'login'>(() => {
-    // Open Login on first visit/launch; once logged in, remember the user for 30 days on both app & web.
-    if (hasValidSession(userProfile)) {
+    // Open Login on first visit/launch; restore Home only for valid authenticated or active guest sessions.
+    if (hasValidSession(userProfile) || userProfile.isGuest) {
       return 'home';
     }
     return 'login';
   });
+
+  const [isProfileLoading, setIsProfileLoading] = useState(false);
 
   const [uiLang, setUiLang] = useState<Lang>('kn');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -313,23 +323,40 @@ export default function App() {
   useEffect(() => {
     core.initialize().then(() => setIsReady(true));
 
-    // Load saved user profile and sync with Supabase
-    const saved = localStorage.getItem('holamaatu_user');
-    if (saved) {
-      try {
+    // Verify authenticated user profile with Supabase only when a valid authenticated session exists
+    try {
+      const saved = localStorage.getItem(AUTH_STORAGE_KEY);
+      if (saved) {
         const parsed = JSON.parse(saved);
-        setUserProfile(parsed);
-        const lookup = parsed.farmerId || parsed.phone;
-        if (lookup) {
-          fetchFarmerProfile(lookup).then(fresh => {
-            if (fresh) {
-              setUserProfile(prev => ({ ...prev, ...fresh, isLoggedIn: prev.isLoggedIn }));
-            }
-          });
+        if (parsed && hasValidSession(parsed)) {
+          setIsProfileLoading(true);
+          fetchAuthenticatedFarmerProfile(parsed.farmerId)
+            .then(fresh => {
+              if (fresh) {
+                const updated: UserProfileData = {
+                  ...fresh,
+                  isLoggedIn: true,
+                  isGuest: false,
+                  loginExpiresAt: parsed.loginExpiresAt || (Date.now() + SESSION_TTL_MS),
+                };
+                setUserProfile(updated);
+                localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updated));
+              }
+            })
+            .finally(() => setIsProfileLoading(false));
+        } else {
+          localStorage.removeItem(AUTH_STORAGE_KEY);
         }
-      } catch {}
-    }
+      }
+    } catch {}
   }, []);
+
+  // Route protection: redirect unauthenticated non-guest visitors back to Login
+  useEffect(() => {
+    if (!hasAppAccess && activeTab !== 'login') {
+      setActiveTab('login');
+    }
+  }, [hasAppAccess, activeTab]);
 
   // Sync user profile changes to appState
   useEffect(() => {
@@ -464,37 +491,79 @@ export default function App() {
   };
 
   const handleLoginSuccess = async (updatedUser: UserProfileData) => {
-    const rememberedUser: UserProfileData = {
-      ...updatedUser,
-      isLoggedIn: true,
-      loginExpiresAt: Date.now() + SESSION_TTL_MS,
-    };
-    setUserProfile(rememberedUser);
-    localStorage.setItem('holamaatu_user', JSON.stringify(rememberedUser));
-    await syncFarmerProfile(rememberedUser);
+    setIsProfileLoading(true);
+    try {
+      sessionStorage.removeItem(GUEST_SESSION_KEY);
+      const rememberedUser: UserProfileData = {
+        ...updatedUser,
+        isLoggedIn: true,
+        isGuest: false,
+        loginExpiresAt: Date.now() + SESSION_TTL_MS,
+      };
+      setMessages([]);
+      lastAdvisoryRef.current = null;
+      setUserProfile(rememberedUser);
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(rememberedUser));
+      setAppState(prev => ({
+        ...prev,
+        turnIndex: 0,
+        previousAdvisory: null,
+        pendingIntent: undefined,
+        farmerId: rememberedUser.farmerId,
+        location: rememberedUser.location,
+        stage: rememberedUser.stage,
+      }));
+      await syncFarmerProfile(rememberedUser);
+      setActiveTab('home');
+    } finally {
+      setIsProfileLoading(false);
+    }
+  };
+
+  const handleContinueGuest = async () => {
+    await signOutSupabase();
+    clearUserClientCaches();
+    const freshGuest = createGuestProfile();
+    sessionStorage.setItem(GUEST_SESSION_KEY, JSON.stringify(freshGuest));
+    setMessages([]);
+    lastAdvisoryRef.current = null;
+    setUserProfile(freshGuest);
+    setAppState(prev => ({
+      ...prev,
+      turnIndex: 0,
+      previousAdvisory: null,
+      pendingIntent: undefined,
+      farmerId: freshGuest.farmerId,
+      location: freshGuest.location,
+      stage: freshGuest.stage,
+    }));
     setActiveTab('home');
   };
 
-  const handleUpdateProfile = async (updatedUser: UserProfileData) => {
+  const persistActiveProfile = async (updatedUser: UserProfileData) => {
     setUserProfile(updatedUser);
-    localStorage.setItem('holamaatu_user', JSON.stringify(updatedUser));
-    await syncFarmerProfile(updatedUser);
+    if (updatedUser.isGuest || !updatedUser.isLoggedIn) {
+      sessionStorage.setItem(GUEST_SESSION_KEY, JSON.stringify({ ...updatedUser, isGuest: true, isLoggedIn: false }));
+    } else {
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updatedUser));
+      await syncFarmerProfile(updatedUser);
+    }
+  };
+
+  const handleUpdateProfile = async (updatedUser: UserProfileData) => {
+    await persistActiveProfile(updatedUser);
   };
 
   const handleUpdateStage = (newStage: string) => {
     const updatedUser = { ...userProfile, stage: newStage };
-    setUserProfile(updatedUser);
-    localStorage.setItem('holamaatu_user', JSON.stringify(updatedUser));
-    syncFarmerProfile(updatedUser);
+    persistActiveProfile(updatedUser);
     setAppState(prev => ({ ...prev, stage: newStage }));
   };
 
   const handleUpdateSowingDate = (newDate: string) => {
     const calc = calculateStageFromSowingDate(newDate);
     const updatedUser = { ...userProfile, sowingDate: newDate, stage: calc.stageKey };
-    setUserProfile(updatedUser);
-    localStorage.setItem('holamaatu_user', JSON.stringify(updatedUser));
-    syncFarmerProfile(updatedUser);
+    persistActiveProfile(updatedUser);
     setAppState(prev => ({ ...prev, stage: calc.stageKey }));
   };
 
@@ -505,15 +574,22 @@ export default function App() {
     }, 150);
   };
 
-  const handleLogout = () => {
-    signOutSupabase();
-    const loggedOut: UserProfileData = {
-      ...userProfile,
-      isLoggedIn: false,
-      loginExpiresAt: undefined,
-    };
-    setUserProfile(loggedOut);
-    localStorage.setItem('holamaatu_user', JSON.stringify(loggedOut));
+  const handleLogout = async () => {
+    await signOutSupabase();
+    clearUserClientCaches();
+    const blank = createEmptyProfile();
+    setUserProfile(blank);
+    setMessages([]);
+    lastAdvisoryRef.current = null;
+    setAppState(prev => ({
+      ...prev,
+      turnIndex: 0,
+      previousAdvisory: null,
+      pendingIntent: undefined,
+      farmerId: '',
+      location: 'Dharwad',
+      stage: 'Sowing',
+    }));
     setActiveTab('login');
   };
 
@@ -521,7 +597,7 @@ export default function App() {
     <div className="app-root">
       {/* ── App Header ── */}
       <header className="app-header">
-        <div className="brand-section" onClick={() => setActiveTab('home')}>
+        <div className="brand-section" onClick={() => setActiveTab(hasAppAccess ? 'home' : 'login')}>
           <div className="brand-logo">🌾</div>
           <div>
             <div className="brand-title">{t.appTitle}</div>
@@ -536,46 +612,49 @@ export default function App() {
         </div>
 
         <div className="nav-controls">
-          <div className="nav-tabs-desktop">
-            <button
-              className={`nav-tab-btn ${activeTab === 'home' ? 'active' : ''}`}
-              onClick={() => setActiveTab('home')}
-            >
-              <i className="ti ti-home" />
-              {t.navHome}
-            </button>
-            <button
-              className={`nav-tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
-              onClick={() => setActiveTab('chat')}
-            >
-              <i className="ti ti-message-dots" />
-              {t.navChat}
-            </button>
-            <button
-              className={`nav-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
-              onClick={() => setActiveTab('profile')}
-            >
-              <i className="ti ti-user" />
-              {t.navProfile}
-            </button>
-            {userProfile.isLoggedIn ? (
+          {hasAppAccess && (
+            <div className="nav-tabs-desktop">
               <button
-                className="nav-tab-btn"
-                onClick={handleLogout}
-                title={t.navLogout}
+                className={`nav-tab-btn ${activeTab === 'home' ? 'active' : ''}`}
+                onClick={() => setActiveTab('home')}
               >
-                <i className="ti ti-logout" />
+                <i className="ti ti-home" />
+                {t.navHome}
               </button>
-            ) : (
               <button
-                className={`nav-tab-btn ${activeTab === 'login' ? 'active' : ''}`}
-                onClick={() => setActiveTab('login')}
+                className={`nav-tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
+                onClick={() => setActiveTab('chat')}
               >
-                <i className="ti ti-login" />
-                {t.navLogin}
+                <i className="ti ti-message-dots" />
+                {t.navChat}
               </button>
-            )}
-          </div>
+              <button
+                className={`nav-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
+                onClick={() => setActiveTab('profile')}
+              >
+                <i className="ti ti-user" />
+                {t.navProfile}
+              </button>
+              {isAuthenticated ? (
+                <button
+                  className="nav-tab-btn nav-logout-btn"
+                  onClick={handleLogout}
+                  title={t.navLogout}
+                >
+                  <i className="ti ti-logout" />
+                  <span>{t.navLogout}</span>
+                </button>
+              ) : (
+                <button
+                  className="nav-tab-btn"
+                  onClick={() => setActiveTab('login')}
+                >
+                  <i className="ti ti-login" />
+                  {t.navLogin}
+                </button>
+              )}
+            </div>
+          )}
 
           <button
             onClick={() => setTheme(tMode => tMode === 'dark' ? 'light' : 'dark')}
@@ -608,13 +687,13 @@ export default function App() {
       </header>
 
       {/* ── Context Strip ── */}
-      {activeTab === 'chat' && <ContextStrip profile={appState} lang={uiLang} />}
+      {hasAppAccess && activeTab === 'chat' && <ContextStrip profile={appState} lang={uiLang} />}
 
       {/* ── App Body ── */}
       <div className="app-body">
         <div className="main-view-container">
           {/* HOME VIEW */}
-          {activeTab === 'home' && (
+          {hasAppAccess && activeTab === 'home' && !isProfileLoading && (
             <HomePage
               user={userProfile}
               lang={uiLang}
@@ -628,32 +707,37 @@ export default function App() {
             />
           )}
 
-          {/* LOGIN VIEW */}
-          {activeTab === 'login' && (
+          {/* LOGIN VIEW (Protected: always shown when unauthenticated/not guest) */}
+          {(activeTab === 'login' || !hasAppAccess) && (
             <LoginPage
-              user={userProfile}
               lang={uiLang}
               onLogin={handleLoginSuccess}
-              onContinueGuest={() => {
-                setUserProfile(prev => ({ ...prev, isLoggedIn: false, loginExpiresAt: undefined, name: prev.name || 'Guest Farmer' }));
-                setActiveTab('home');
-              }}
+              onContinueGuest={handleContinueGuest}
             />
           )}
 
           {/* PROFILE VIEW */}
-          {activeTab === 'profile' && (
+          {hasAppAccess && activeTab === 'profile' && !isProfileLoading && (
             <ProfilePage
               user={userProfile}
               lang={uiLang}
               onUpdateProfile={handleUpdateProfile}
               onLogout={handleLogout}
+              onGoToLogin={() => setActiveTab('login')}
               weatherFeatures={appState.weatherFeatures}
             />
           )}
 
+          {/* PROFILE LOADING STATE (prevents flashing stale profile while switching users) */}
+          {hasAppAccess && isProfileLoading && activeTab !== 'chat' && (
+            <div className="profile-loading-screen">
+              <i className="ti ti-loader spin-icon" />
+              <span>{uiLang === 'kn' ? 'ಪ್ರೊಫೈಲ್ ಲೋಡ್ ಆಗುತ್ತಿದೆ...' : 'Loading profile...'}</span>
+            </div>
+          )}
+
           {/* CHAT VIEW */}
-          {activeTab === 'chat' && (
+          {hasAppAccess && activeTab === 'chat' && (
             <div className="chat-container">
               <div className="messages-list">
                 {messages.length === 0 && (
@@ -769,86 +853,104 @@ export default function App() {
           )}
         </div>
 
-        {/* Desktop Sidebar Widget */}
-        <aside className="desktop-sidebar">
-          <div className="side-widget">
-            <h4><i className="ti ti-user-check" style={{ color: '#059669' }} /> {t.sidebarProfileTitle}</h4>
-            <p style={{ margin: '0 0 6px', fontWeight: 700 }}>{userProfile.name || (uiLang === 'kn' ? 'ಅತಿಥಿ ರೈತರು' : 'Farmer')}</p>
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)' }}>
-              📍 {localizeLocation(weatherData?.location || userProfile.location, uiLang)} • 🌽 {localizeStage(userProfile.stage, uiLang)}
-            </p>
-            <button
-              onClick={() => setActiveTab('profile')}
-              className="btn-secondary"
-              style={{ width: '100%', marginTop: '12px', padding: '8px 12px', fontSize: '12px' }}
-            >
-              {t.navProfile}
-            </button>
-          </div>
-
-          {weatherData && (
+        {/* Desktop Sidebar Widget — Shown ONLY in Advisor Chat (never on Login, Create Account, Home, or Profile) */}
+        {hasAppAccess && activeTab === 'chat' && (
+          <aside className="desktop-sidebar">
             <div className="side-widget">
-              <h4><i className="ti ti-cloud-storm" style={{ color: '#0284c7' }} /> {t.sidebarLiveWeather} ({localizeLocation(weatherData.location, uiLang)})</h4>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '8px 0' }}>
-                <img src={weatherData.conditionIcon} alt="" style={{ width: '42px', height: '42px' }} />
-                <div>
-                  <div style={{ fontSize: '22px', fontWeight: 800 }}>{weatherData.tempC}°C</div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    {localizeWeatherCondition(weatherData.conditionText, uiLang)}
+              <h4><i className="ti ti-user-check" style={{ color: '#059669' }} /> {t.sidebarProfileTitle}</h4>
+              <p style={{ margin: '0 0 6px', fontWeight: 700 }}>
+                {isGuestMode
+                  ? (userProfile.name || (uiLang === 'kn' ? 'ಅತಿಥಿ ಮೋಡ್' : 'Guest Mode'))
+                  : (userProfile.name || (uiLang === 'kn' ? 'ರೈತರು' : 'Farmer'))}
+              </p>
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)' }}>
+                📍 {localizeLocation(userProfile.location || 'Dharwad', uiLang)} • 🌽 {localizeStage(userProfile.stage, uiLang)}
+              </p>
+              <button
+                onClick={() => setActiveTab('profile')}
+                className="btn-secondary"
+                style={{ width: '100%', marginTop: '12px', padding: '8px 12px', fontSize: '12px' }}
+              >
+                {t.navProfile}
+              </button>
+            </div>
+
+            {weatherData && (
+              <div className="side-widget">
+                <h4><i className="ti ti-cloud-storm" style={{ color: '#0284c7' }} /> {t.sidebarLiveWeather} ({localizeLocation(weatherData.location, uiLang)})</h4>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '8px 0' }}>
+                  <img src={weatherData.conditionIcon} alt="" style={{ width: '42px', height: '42px' }} />
+                  <div>
+                    <div style={{ fontSize: '22px', fontWeight: 800 }}>{weatherData.tempC}°C</div>
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                      {localizeWeatherCondition(weatherData.conditionText, uiLang)}
+                    </div>
                   </div>
                 </div>
+                <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  🌧️ {t.sidebar72hRain}: <strong>{weatherData.forecastRain72h} mm</strong> • 💧 {weatherData.humidity}% {t.humidityLabel}
+                </p>
               </div>
-              <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                🌧️ {t.sidebar72hRain}: <strong>{weatherData.forecastRain72h} mm</strong> • 💧 {weatherData.humidity}% {t.humidityLabel}
-              </p>
-            </div>
-          )}
+            )}
 
-          <div className="side-widget">
-            <h4><i className="ti ti-bulb-filled" style={{ color: '#f59e0b' }} /> {t.homeTipsTitle}</h4>
-            <ul>
-              {t.sidebarTips.map((tip, i) => (
-                <li key={i}>{tip}</li>
-              ))}
-            </ul>
-          </div>
-        </aside>
+            <div className="side-widget">
+              <h4><i className="ti ti-bulb-filled" style={{ color: '#f59e0b' }} /> {t.homeTipsTitle}</h4>
+              <ul>
+                {t.sidebarTips.map((tip, i) => (
+                  <li key={i}>{tip}</li>
+                ))}
+              </ul>
+            </div>
+          </aside>
+        )}
       </div>
 
-      {/* ── Mobile Navigation Bar ── */}
-      <nav className="mobile-nav-bar">
-        <button
-          className={`mobile-nav-item ${activeTab === 'home' ? 'active' : ''}`}
-          onClick={() => setActiveTab('home')}
-        >
-          <i className="ti ti-home" />
-          <span>{t.navHome}</span>
-        </button>
+      {/* ── Mobile Navigation Bar (Hidden on Login/Create Account) ── */}
+      {hasAppAccess && (
+        <nav className="mobile-nav-bar">
+          <button
+            className={`mobile-nav-item ${activeTab === 'home' ? 'active' : ''}`}
+            onClick={() => setActiveTab('home')}
+          >
+            <i className="ti ti-home" />
+            <span>{t.navHome}</span>
+          </button>
 
-        <button
-          className={`mobile-nav-item ${activeTab === 'chat' ? 'active' : ''}`}
-          onClick={() => setActiveTab('chat')}
-        >
-          <i className="ti ti-message-dots" />
-          <span>{t.navChat}</span>
-        </button>
+          <button
+            className={`mobile-nav-item ${activeTab === 'chat' ? 'active' : ''}`}
+            onClick={() => setActiveTab('chat')}
+          >
+            <i className="ti ti-message-dots" />
+            <span>{t.navChat}</span>
+          </button>
 
-        <button
-          className={`mobile-nav-item ${activeTab === 'profile' ? 'active' : ''}`}
-          onClick={() => setActiveTab('profile')}
-        >
-          <i className="ti ti-user" />
-          <span>{t.navProfile}</span>
-        </button>
+          <button
+            className={`mobile-nav-item ${activeTab === 'profile' ? 'active' : ''}`}
+            onClick={() => setActiveTab('profile')}
+          >
+            <i className="ti ti-user" />
+            <span>{t.navProfile}</span>
+          </button>
 
-        <button
-          className={`mobile-nav-item ${activeTab === 'login' ? 'active' : ''}`}
-          onClick={() => setActiveTab(userProfile.isLoggedIn ? 'profile' : 'login')}
-        >
-          <i className={userProfile.isLoggedIn ? 'ti ti-user-check' : 'ti ti-login'} />
-          <span>{userProfile.isLoggedIn ? (userProfile.name ? userProfile.name.split(' ')[0] : 'Profile') : t.navLogin}</span>
-        </button>
-      </nav>
+          {isAuthenticated ? (
+            <button
+              className="mobile-nav-item"
+              onClick={handleLogout}
+            >
+              <i className="ti ti-logout" />
+              <span>{t.navLogout}</span>
+            </button>
+          ) : (
+            <button
+              className="mobile-nav-item"
+              onClick={() => setActiveTab('login')}
+            >
+              <i className="ti ti-login" />
+              <span>{t.navLogin}</span>
+            </button>
+          )}
+        </nav>
+      )}
     </div>
   );
 }

@@ -62,6 +62,8 @@ export function HomePage({
   isRefreshingWeather
 }: HomePageProps) {
   const t = translations[lang];
+  const isGuest = Boolean(user.isGuest || !user.isLoggedIn);
+  const hasDisplayName = Boolean(user.name && user.name.trim().length > 0);
   const rain72h = weatherData?.forecastRain72h ?? 0;
   const activeStageIdx = getActiveStageIndex(user.stage);
   const timelineFillPercent = (activeStageIdx / (CROP_STAGES.length - 1)) * 100;
@@ -105,26 +107,31 @@ export function HomePage({
     }
   ];
 
+  const greetingHeading = hasDisplayName
+    ? `${t.homeGreeting}, ${user.name}!`
+    : (isGuest ? (lang === 'kn' ? `${t.homeGreeting}! 🌱` : `${t.homeGreeting}! 🌱`) : `${t.homeGreeting}, ${lang === 'kn' ? 'ರೈತರೇ' : 'Farmer'}!`);
+
   return (
     <div className="home-container">
-      {/* ── Clean, Spacious Hero Banner ── */}
+      {/* ── Compact AgriTech Welcome Hero ── */}
       <div className="home-banner-card">
-        <div className="home-banner-top">
-          <div>
-            <div className="home-badge-row">
-              <span className="home-hero-pill">
-                <i className="ti ti-map-pin" /> {localizeLocation(user.location || 'Dharwad', lang)}
+        <div className="home-banner-content">
+          <div className="home-badge-row">
+            <span className="home-hero-pill">
+              <i className="ti ti-map-pin" /> {localizeLocation(user.location || 'Dharwad', lang)}
+            </span>
+            <span className="home-hero-pill">
+              🌽 {localizeStage(user.stage, lang)}
+            </span>
+            {isGuest && (
+              <span className="home-hero-pill guest-pill">
+                <i className="ti ti-user-circle" /> {lang === 'kn' ? 'ಅತಿಥಿ ಮೋಡ್' : 'Guest Mode'}
               </span>
-              <span className="home-hero-pill">
-                🌽 {localizeStage(user.stage, lang)}
-              </span>
-            </div>
-
-            <h2 className="home-welcome-title">
-              {t.homeGreeting}, {user.name || (lang === 'kn' ? 'ರೈತರೇ' : 'Farmer')}! 🌾
-            </h2>
-            <p className="home-welcome-sub">{t.homeSubtitle}</p>
+            )}
           </div>
+
+          <h2 className="home-welcome-title">{greetingHeading}</h2>
+          <p className="home-welcome-sub">{t.homeSubtitle}</p>
         </div>
 
         {/* Primary Advisor CTA */}
@@ -145,7 +152,7 @@ export function HomePage({
         </div>
       </div>
 
-      {/* ── Weather & Crop Cards (Generous Breathing Room) ── */}
+      {/* ── Weather & Crop Status Grid ── */}
       <div className="home-summary-grid">
         {/* Live Dharwad Weather Card */}
         <div className="home-summary-card weather-card">
@@ -226,7 +233,6 @@ export function HomePage({
                 ))}
               </div>
 
-              {/* Compact Astro + Next 4 Hours */}
               {(weatherData.sunrise || weatherData.sunset) && (
                 <div className="weather-astro-row">
                   {weatherData.sunrise && <span>🌅 {weatherData.sunrise}</span>}
@@ -259,7 +265,7 @@ export function HomePage({
           )}
         </div>
 
-        {/* Crop Stage Progress Card */}
+        {/* Crop & Soil Status Card */}
         <div className="home-summary-card crop-card">
           <div className="home-card-header">
             <h4><i className="ti ti-plant-2" style={{ color: '#059669' }} /> {t.homeCropStatusTitle}</h4>

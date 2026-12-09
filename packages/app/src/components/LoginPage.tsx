@@ -12,30 +12,31 @@ export interface UserProfileData {
   soil: string;
   sowingDate?: string;
   isLoggedIn: boolean;
+  isGuest?: boolean;
   loginExpiresAt?: number;
 }
 
 interface LoginPageProps {
-  user: UserProfileData;
   lang: Lang;
   onLogin: (updatedUser: UserProfileData) => void;
   onContinueGuest: () => void;
 }
 
-export function LoginPage({ user, lang, onLogin, onContinueGuest }: LoginPageProps) {
+export function LoginPage({ lang, onLogin, onContinueGuest }: LoginPageProps) {
   const t = translations[lang];
 
   const [mode, setMode] = useState<'login' | 'signup'>('login');
-  const [email, setEmail] = useState(user.email || '');
+  // Always start completely blank so no previous user's details ever appear
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
   // Create Account fields
-  const [name, setName] = useState(user.name || '');
-  const [phone, setPhone] = useState(user.phone || '');
-  const [location, setLocation] = useState(user.location || 'Dharwad');
-  const [soil, setSoil] = useState(user.soil || 'Black Soil');
-  const [stage, setStage] = useState(user.stage || 'Sowing');
-  const [sowingDate, setSowingDate] = useState(user.sowingDate || '');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [location, setLocation] = useState('Dharwad');
+  const [soil, setSoil] = useState('Black Soil');
+  const [stage, setStage] = useState('Sowing');
+  const [sowingDate, setSowingDate] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export function LoginPage({ user, lang, onLogin, onContinueGuest }: LoginPagePro
   const handleModeSwitch = (nextMode: 'login' | 'signup') => {
     setMode(nextMode);
     setErrorMsg(null);
+    setPassword('');
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -109,14 +111,13 @@ export function LoginPage({ user, lang, onLogin, onContinueGuest }: LoginPagePro
   return (
     <div className="login-container">
       <div className={`login-card ${mode === 'signup' ? 'signup-wide' : ''}`}>
-        {/* Clean Minimal Auth Header (No promotional app info before login) */}
         <div className="login-clean-header">
           <div className="login-clean-icon">🌾</div>
           <h2>{mode === 'login' ? t.signInTab : t.createAccountTab}</h2>
           <p className="login-clean-sub">
             {mode === 'login'
               ? (lang === 'kn' ? 'ನಿಮ್ಮ ಇಮೇಲ್ ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್ ನಮೂದಿಸಿ' : 'Sign in with your email and password')
-              : (lang === 'kn' ? 'ನಿಮ್ಮ ಜಮೀನಿನ ವಿವರಗಳೊಂದಿಗೆ ಹೊಸ ಖಾತೆ ತೆರೆಯಿರಿ' : 'Set up your account and farm profile')}
+              : (lang === 'kn' ? 'ನಿಮ್ಮ ಜಮೀನಿನ ವಿವರಗಳೊಂದಿಗೆ ಹೊಸ ಖಾತೆ ತೆರೆಯಿರಿ' : 'Create your account and farm profile')}
           </p>
         </div>
 
@@ -128,7 +129,6 @@ export function LoginPage({ user, lang, onLogin, onContinueGuest }: LoginPagePro
         )}
 
         {mode === 'login' ? (
-          /* ── TYPICAL LOGIN FORM (Email + Password only) ── */
           <form onSubmit={handleLoginSubmit} className="login-form">
             <div className="form-group">
               <label>
@@ -172,7 +172,6 @@ export function LoginPage({ user, lang, onLogin, onContinueGuest }: LoginPagePro
             </div>
           </form>
         ) : (
-          /* ── CREATE ACCOUNT FORM (Spacious, uncluttered) ── */
           <form onSubmit={handleSignUpSubmit} className="login-form signup-form">
             <div className="login-row-2col">
               <div className="form-group">

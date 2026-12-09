@@ -10,12 +10,68 @@ export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey)
   : (null as any);
 
+export const AUTH_STORAGE_KEY = 'holamaatu_user';
+export const GUEST_SESSION_KEY = 'holamaatu_guest_session';
 const LOCAL_ACCOUNTS_KEY = 'holamaatu_accounts_v1';
 
 interface LocalAccountRecord {
   email: string;
   passwordHash: string;
   profile: UserProfileData;
+}
+
+export function createEmptyProfile(): UserProfileData {
+  return {
+    farmerId: '',
+    name: '',
+    email: '',
+    phone: '',
+    location: 'Dharwad',
+    stage: 'Sowing',
+    soil: 'Black Soil',
+    sowingDate: '',
+    isLoggedIn: false,
+    isGuest: false,
+  };
+}
+
+export function createGuestProfile(): UserProfileData {
+  return {
+    farmerId: 'guest_session',
+    name: '',
+    email: '',
+    phone: '',
+    location: 'Dharwad',
+    stage: 'Sowing',
+    soil: 'Black Soil',
+    sowingDate: '',
+    isLoggedIn: false,
+    isGuest: true,
+  };
+}
+
+/**
+ * Clears all user-specific and guest-specific client storage while preserving
+ * app-wide settings (theme, language) and public Dharwad weather cache.
+ */
+export function clearUserClientCaches(): void {
+  try {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    sessionStorage.removeItem(GUEST_SESSION_KEY);
+    // Clear any legacy or Supabase session tokens if present
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith('sb-') || k.startsWith('holamaatu_user'))) {
+        localStorage.removeItem(k);
+      }
+    }
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i);
+      if (k && (k.startsWith('sb-') || k.startsWith('holamaatu_'))) {
+        sessionStorage.removeItem(k);
+      }
+    }
+  } catch {}
 }
 
 async function hashPassword(password: string): Promise<string> {
@@ -28,7 +84,6 @@ async function hashPassword(password: string): Promise<string> {
         .join('');
     }
   } catch {}
-  // Fallback deterministic hash for non-secure contexts
   let hash = 0;
   const str = `holamaatu:${password}`;
   for (let i = 0; i < str.length; i++) {
@@ -56,9 +111,14 @@ function saveLocalAccount(email: string, passwordHash: string, profile: UserProf
 }
 
 /**
- * Save or update farmer profile in Supabase (handles both migrated and legacy column sets).
+ * Save or update an authenticated farmer profile in Supabase.
+ * Never persists Guest Mode profiles to registered user records.
  */
 export async function syncFarmerProfile(profile: UserProfileData): Promise<{ success: boolean; error?: string }> {
+  if (profile.isGuest || !profile.isLoggedIn || !profile.farmerId || profile.farmerId.startsWith('guest_')) {
+    return { success: false, error: 'Guest profiles are temporary and not synced to registered accounts.' };
+  }
+
   if (profile.email) {
     try {
       const accounts = getLocalAccounts();
@@ -70,21 +130,27 @@ export async function syncFarmerProfile(profile: UserProfileData): Promise<{ suc
     } catch {}
   }
 
-  if (!isSupabaseConfigured || !supabase || !profile.farmerId) {
+  if (!isSupabaseConfigured || !supabase) {
     return { success: false, error: 'Supabase credentials not configured' };
   }
 
-  const basePayload = {
-    id: profile.farmerId,
-    name: profile.name || 'Farmer',
-    phone: profile.phone || null,
-    location: profile.location || 'Dharwad',
-    stage: profile.stage || 'Sowing',
-    soil: profile.soil || 'Black Soil',
-    updated_at: new Date().toISOString()
-  };
-
   try {
+    const { data: userRes } = await supabase.auth.getUser();
+    const authUser = userRes?.user;
+    if (authUser && authUser.id !== profile.farmerId) {
+      return { success: false, error: 'Unauthorized profile update rejected.' };
+    }
+
+    const basePayload = {
+      id: profile.farmerId,
+      name: profile.name || 'Farmer',
+      phone: profile.phone || null,
+      location: profile.location || 'Dharwad',
+      stage: profile.stage || 'Sowing',
+      soil: profile.soil || 'Black Soil',
+      updated_at: new Date().toISOString()
+    };
+
     const { error } = await supabase
       .from('farmers')
       .upsert(
@@ -98,7 +164,6 @@ export async function syncFarmerProfile(profile: UserProfileData): Promise<{ suc
 
     if (!error) return { success: true };
 
-    // Fallback if database hasn't run ALTER TABLE for email/sowing_date yet
     if (error.message?.includes('column') || error.code === 'PGRST204') {
       const { error: fallbackErr } = await supabase
         .from('farmers')
@@ -115,35 +180,54 @@ export async function syncFarmerProfile(profile: UserProfileData): Promise<{ suc
 }
 
 /**
- * Fetch a farmer's profile by ID, email, or phone number
+ * Strictly fetch ONLY the currently authenticated user's profile using auth.getUser().
+ * Never accepts arbitrary phone/user IDs from unauthenticated callers.
  */
-export async function fetchFarmerProfile(identifier: string): Promise<UserProfileData | null> {
-  if (!isSupabaseConfigured || !supabase || !identifier) return null;
+export async function fetchAuthenticatedFarmerProfile(expectedUserId?: string): Promise<UserProfileData | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
 
   try {
+    const { data: userRes, error: authErr } = await supabase.auth.getUser();
+    const authUser = userRes?.user;
+    if (authErr || !authUser) return null;
+    if (expectedUserId && authUser.id !== expectedUserId) return null;
+
     const { data, error } = await supabase
       .from('farmers')
       .select('*')
-      .or(`id.eq.${identifier},phone.eq.${identifier}`)
-      .order('updated_at', { ascending: false })
-      .limit(1)
+      .eq('id', authUser.id)
       .maybeSingle();
 
-    if (error || !data) return null;
+    if (error || !data) {
+      const meta = authUser.user_metadata || {};
+      return {
+        farmerId: authUser.id,
+        name: meta.name || '',
+        email: authUser.email || '',
+        phone: meta.phone || '',
+        location: meta.location || 'Dharwad',
+        stage: meta.stage || 'Sowing',
+        soil: meta.soil || 'Black Soil',
+        sowingDate: meta.sowingDate || '',
+        isLoggedIn: true,
+        isGuest: false,
+      };
+    }
 
     return {
       farmerId: data.id,
-      name: data.name,
-      email: data.email || '',
+      name: data.name || '',
+      email: data.email || authUser.email || '',
       phone: data.phone || '',
       location: data.location || 'Dharwad',
       stage: data.stage || 'Sowing',
       soil: data.soil || 'Black Soil',
       sowingDate: data.sowing_date || '',
       isLoggedIn: true,
+      isGuest: false,
     };
   } catch (err) {
-    console.warn('Failed to fetch farmer profile from Supabase:', err);
+    console.warn('Failed to fetch authenticated farmer profile:', err);
     return null;
   }
 }
@@ -156,7 +240,6 @@ export interface AuthResult {
 
 /**
  * Create a new account with Name, Email, Password, and Farm Details (sowingDate optional).
- * Uses Supabase Auth when online and caches credentials locally for offline APK sign-in.
  */
 export async function signUpWithEmailPassword(params: {
   name: string;
@@ -177,13 +260,16 @@ export async function signUpWithEmailPassword(params: {
 
   if (isSupabaseConfigured && supabase && (typeof navigator === 'undefined' || navigator.onLine)) {
     try {
+      // Ensure any prior user session is terminated before registering a new account
+      await supabase.auth.signOut().catch(() => {});
+
       const { data, error } = await supabase.auth.signUp({
         email: cleanEmail,
         password: params.password,
         options: {
           data: {
             name: cleanName,
-            phone: params.phone || '',
+            phone: params.phone?.trim() || '',
             location: params.location,
             soil: params.soil,
             stage: params.stage,
@@ -200,7 +286,6 @@ export async function signUpWithEmailPassword(params: {
         farmerId = data.user.id;
       }
     } catch (err: any) {
-      // If network drops mid-signup, fall through to offline account creation
       console.warn('Supabase auth signup offline fallback:', err);
     }
   } else if (existingLocal) {
@@ -217,6 +302,7 @@ export async function signUpWithEmailPassword(params: {
     soil: params.soil || 'Black Soil',
     sowingDate: params.sowingDate || '',
     isLoggedIn: true,
+    isGuest: false,
   };
 
   saveLocalAccount(cleanEmail, passwordHash, profile);
@@ -227,7 +313,7 @@ export async function signUpWithEmailPassword(params: {
 
 /**
  * Sign in strictly with Email & Password.
- * Checks Supabase Auth when online, with offline local credential verification fallback.
+ * Terminates any previous session first and fetches only the newly authenticated user's profile.
  */
 export async function signInWithEmailPassword(email: string, password: string): Promise<AuthResult> {
   const cleanEmail = email.trim().toLowerCase();
@@ -236,6 +322,8 @@ export async function signInWithEmailPassword(email: string, password: string): 
 
   if (isSupabaseConfigured && supabase && (typeof navigator === 'undefined' || navigator.onLine)) {
     try {
+      await supabase.auth.signOut().catch(() => {});
+
       const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password,
@@ -243,7 +331,7 @@ export async function signInWithEmailPassword(email: string, password: string): 
 
       if (!error && data?.user) {
         const meta = data.user.user_metadata || {};
-        const dbProfile = await fetchFarmerProfile(data.user.id);
+        const dbProfile = await fetchAuthenticatedFarmerProfile(data.user.id);
         const profile: UserProfileData = {
           farmerId: data.user.id,
           name: dbProfile?.name || meta.name || localRecord?.profile.name || cleanEmail.split('@')[0],
@@ -254,19 +342,18 @@ export async function signInWithEmailPassword(email: string, password: string): 
           soil: dbProfile?.soil || meta.soil || localRecord?.profile.soil || 'Black Soil',
           sowingDate: dbProfile?.sowingDate || meta.sowingDate || localRecord?.profile.sowingDate || '',
           isLoggedIn: true,
+          isGuest: false,
         };
         saveLocalAccount(cleanEmail, passwordHash, profile);
         return { success: true, profile };
       }
 
-      // If Supabase says email not confirmed yet, allow verified local device record if it matches
       if (error?.message?.toLowerCase().includes('email not confirmed') && localRecord && localRecord.passwordHash === passwordHash) {
-        return { success: true, profile: { ...localRecord.profile, isLoggedIn: true } };
+        return { success: true, profile: { ...localRecord.profile, isLoggedIn: true, isGuest: false } };
       }
 
-      // If created offline earlier on this device, allow verified local login
       if (localRecord && localRecord.passwordHash === passwordHash) {
-        return { success: true, profile: { ...localRecord.profile, isLoggedIn: true } };
+        return { success: true, profile: { ...localRecord.profile, isLoggedIn: true, isGuest: false } };
       }
 
       return { success: false, error: error?.message || 'Invalid email or password' };
@@ -276,13 +363,14 @@ export async function signInWithEmailPassword(email: string, password: string): 
   }
 
   if (localRecord && localRecord.passwordHash === passwordHash) {
-    return { success: true, profile: { ...localRecord.profile, isLoggedIn: true } };
+    return { success: true, profile: { ...localRecord.profile, isLoggedIn: true, isGuest: false } };
   }
 
   return { success: false, error: 'Invalid email or password (or account not cached for offline use).' };
 }
 
 export async function signOutSupabase(): Promise<void> {
+  clearUserClientCaches();
   if (!isSupabaseConfigured || !supabase) return;
   try {
     await supabase.auth.signOut();
@@ -290,7 +378,7 @@ export async function signOutSupabase(): Promise<void> {
 }
 
 /**
- * Log a chat message to Supabase
+ * Log an authenticated farmer's chat message to Supabase (skips guests).
  */
 export async function logChatMessage(
   farmerId: string,
@@ -298,7 +386,7 @@ export async function logChatMessage(
   message: string,
   advisory?: any
 ): Promise<void> {
-  if (!isSupabaseConfigured || !supabase || !farmerId) return;
+  if (!isSupabaseConfigured || !supabase || !farmerId || farmerId.startsWith('guest_')) return;
 
   try {
     await supabase.from('chat_logs').insert({
@@ -308,7 +396,6 @@ export async function logChatMessage(
       advisory: advisory || null,
     });
   } catch (err) {
-    // Non-blocking catch to ensure app continues working offline
     console.warn('Supabase chat logging skipped:', err);
   }
 }
