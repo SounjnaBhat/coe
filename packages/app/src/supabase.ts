@@ -84,7 +84,7 @@ export async function logChatMessage(
   message: string,
   advisory?: any
 ): Promise<void> {
-  if (!isSupabaseConfigured || !supabase) return;
+  if (!isSupabaseConfigured || !supabase || !farmerId) return;
 
   try {
     await supabase.from('chat_logs').insert({

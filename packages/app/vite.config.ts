@@ -23,6 +23,7 @@ function mirrorToRootDistPlugin() {
 }
 
 export default defineConfig({
+  envDir: '../..',
   plugins: [
     react(),
     VitePWA({
