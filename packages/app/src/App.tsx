@@ -177,6 +177,14 @@ interface Message {
   isTranscript?: boolean;
 }
 
+const MOBILE_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // Remember mobile login for 30 days
+
+function hasValidMobileSession(profile: UserProfileData): boolean {
+  if (!profile.isLoggedIn) return false;
+  if (profile.loginExpiresAt && Date.now() > profile.loginExpiresAt) return false;
+  return true;
+}
+
 export default function App() {
   const [userProfile, setUserProfile] = useState<UserProfileData>(() => {
     try {
@@ -187,6 +195,11 @@ export default function App() {
           if (parsed.farmerId === 'f_001' && parsed.phone === '9876543210') {
             localStorage.removeItem('holamaatu_user');
           } else {
+            if (parsed.loginExpiresAt && Date.now() > parsed.loginExpiresAt) {
+              const expired = { ...parsed, isLoggedIn: false };
+              localStorage.setItem('holamaatu_user', JSON.stringify(expired));
+              return expired;
+            }
             return parsed;
           }
         }
@@ -205,11 +218,11 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState<'home' | 'chat' | 'profile' | 'login'>(() => {
-    // In mobile app (Capacitor/PWA), open directly to Home page like other apps!
-    if (isMobileApp()) {
+    // In mobile app (Capacitor/PWA), open Login once, then remember the user for 30 days.
+    if (isMobileApp() && hasValidMobileSession(userProfile)) {
       return 'home';
     }
-    // On the website, all users are directed to the login page first!
+    // On first mobile launch (or expired/logged-out) and always on the website, open Login first.
     return 'login';
   });
 
@@ -425,9 +438,14 @@ export default function App() {
   };
 
   const handleLoginSuccess = async (updatedUser: UserProfileData) => {
-    setUserProfile(updatedUser);
-    localStorage.setItem('holamaatu_user', JSON.stringify(updatedUser));
-    await syncFarmerProfile(updatedUser);
+    const rememberedUser: UserProfileData = {
+      ...updatedUser,
+      isLoggedIn: true,
+      loginExpiresAt: Date.now() + MOBILE_SESSION_TTL_MS,
+    };
+    setUserProfile(rememberedUser);
+    localStorage.setItem('holamaatu_user', JSON.stringify(rememberedUser));
+    await syncFarmerProfile(rememberedUser);
     setActiveTab('home');
   };
 
@@ -462,7 +480,11 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    const loggedOut = { ...userProfile, isLoggedIn: false };
+    const loggedOut: UserProfileData = {
+      ...userProfile,
+      isLoggedIn: false,
+      loginExpiresAt: undefined,
+    };
     setUserProfile(loggedOut);
     localStorage.setItem('holamaatu_user', JSON.stringify(loggedOut));
     setActiveTab('login');
@@ -564,7 +586,7 @@ export default function App() {
               lang={uiLang}
               onLogin={handleLoginSuccess}
               onContinueGuest={() => {
-                setUserProfile(prev => ({ ...prev, isLoggedIn: false, name: prev.name || 'Guest Farmer' }));
+                setUserProfile(prev => ({ ...prev, isLoggedIn: false, loginExpiresAt: undefined, name: prev.name || 'Guest Farmer' }));
                 setActiveTab('home');
               }}
             />

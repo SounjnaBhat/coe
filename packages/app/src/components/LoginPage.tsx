@@ -11,6 +11,7 @@ export interface UserProfileData {
   soil: string;
   sowingDate?: string;
   isLoggedIn: boolean;
+  loginExpiresAt?: number;
 }
 
 interface LoginPageProps {
