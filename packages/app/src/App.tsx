@@ -458,8 +458,7 @@ export default function App() {
     }
   };
 
-  const handleLangToggle = () => {
-    const nextLang: Lang = uiLang === 'kn' ? 'en' : 'kn';
+  const handleLangSelect = (nextLang: Lang) => {
     setUiLang(nextLang);
     speech.setLanguage(nextLang === 'kn' ? 'kn-IN' : 'en-IN');
   };
@@ -587,13 +586,24 @@ export default function App() {
             <i className={`ti ${theme === 'dark' ? 'ti-sun' : 'ti-moon'}`} />
           </button>
 
-          <button
-            onClick={handleLangToggle}
-            className="lang-toggle-btn"
-            title="Switch Language / ಭಾಷೆಯನ್ನು ಬದಲಾಯಿಸಿ"
-          >
-            {t.toggleLang}
-          </button>
+          <div className="lang-segmented" role="group" aria-label="Language switcher">
+            <button
+              type="button"
+              onClick={() => handleLangSelect('kn')}
+              className={`lang-seg-btn ${uiLang === 'kn' ? 'active' : ''}`}
+              aria-pressed={uiLang === 'kn'}
+            >
+              ಕನ್ನಡ
+            </button>
+            <button
+              type="button"
+              onClick={() => handleLangSelect('en')}
+              className={`lang-seg-btn ${uiLang === 'en' ? 'active' : ''}`}
+              aria-pressed={uiLang === 'en'}
+            >
+              EN
+            </button>
+          </div>
         </div>
       </header>
 

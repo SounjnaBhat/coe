@@ -141,25 +141,37 @@
   background: var(--brand-primary-light);
 }
 
-.lang-toggle-btn {
-  padding: 8px 16px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-brand);
-  background: var(--brand-primary-light);
-  color: var(--brand-primary);
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-  display: flex;
+.lang-segmented {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  transition: all 0.2s ease;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-sunk);
+  gap: 2px;
 }
 
-.lang-toggle-btn:hover {
+.lang-seg-btn {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  line-height: 1.2;
+}
+
+.lang-seg-btn:hover:not(.active) {
+  color: var(--text-primary);
+}
+
+.lang-seg-btn.active {
   background: var(--brand-primary);
-  color: white;
-  box-shadow: 0 4px 12px var(--brand-primary-glow);
+  color: #ffffff;
+  box-shadow: 0 2px 8px var(--brand-primary-glow);
 }
 
 /* ── Context Strip (Crop & Location Bar) ── */
