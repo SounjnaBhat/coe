@@ -258,10 +258,10 @@ export default function App() {
   const speech = useSpeechRecognition();
   const t = translations[uiLang];
 
-  const refreshWeather = useCallback(async (loc?: string) => {
+  const refreshWeather = useCallback(async () => {
     setIsRefreshingWeather(true);
     try {
-      const data = await fetchLiveWeather(loc || userProfile.location || 'Dharwad');
+      const data = await fetchLiveWeather('Dharwad');
       setWeatherData(data);
       setAppState(prev => ({
         ...prev,
@@ -273,12 +273,12 @@ export default function App() {
     } finally {
       setIsRefreshingWeather(false);
     }
-  }, [userProfile.location]);
+  }, []);
 
-  // Fetch real-time weather data using user's location
+  // Fetch real-time Dharwad weather data
   useEffect(() => {
-    refreshWeather(userProfile.location || 'Dharwad');
-  }, [userProfile.location, refreshWeather]);
+    refreshWeather();
+  }, [refreshWeather]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);

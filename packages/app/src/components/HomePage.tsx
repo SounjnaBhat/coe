@@ -195,7 +195,7 @@ export function HomePage({
           <div className="home-card-header">
             <h4>
               <i className="ti ti-cloud-storm" style={{ color: '#0284c7' }} />
-              {t.homeWeatherTitle} — {localizeLocation(weatherData?.location || user.location || 'Dharwad', lang)}
+              {t.homeWeatherTitle} — {localizeLocation('Dharwad', lang)}
             </h4>
             <div className="weather-header-actions">
               {onRefreshWeather && (
@@ -268,6 +268,32 @@ export function HomePage({
                   </div>
                 ))}
               </div>
+
+              {/* Hourly Forecast & Astronomy (from WeatherAPI forecastday -> hour / astro) */}
+              {(weatherData.sunrise || weatherData.sunset) && (
+                <div className="weather-astro-row">
+                  {weatherData.sunrise && <span>🌅 {lang === 'kn' ? 'ಸೂರ್ಯೋದಯ' : 'Sunrise'}: <strong>{weatherData.sunrise}</strong></span>}
+                  {weatherData.sunset && <span>🌇 {lang === 'kn' ? 'ಸೂರ್ಯಾಸ್ತ' : 'Sunset'}: <strong>{weatherData.sunset}</strong></span>}
+                </div>
+              )}
+
+              {weatherData.hourlyForecast && weatherData.hourlyForecast.length > 0 && (
+                <div className="weather-hourly-strip">
+                  {weatherData.hourlyForecast.map((hr, idx) => (
+                    <div key={idx} className="weather-hour-chip">
+                      <span className="hour-time">{hr.timeLabel}</span>
+                      <img src={hr.conditionIcon} alt="" className="hour-icon" />
+                      <span className="hour-temp">{hr.tempC}°</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {weatherData.alerts && weatherData.alerts.length > 0 && (
+                <div className="weather-alert-banner">
+                  ⚠️ {weatherData.alerts[0].headline}
+                </div>
+              )}
 
               <p className="home-weather-tip">
                 {rain72h > 10
