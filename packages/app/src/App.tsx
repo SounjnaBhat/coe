@@ -177,9 +177,9 @@ interface Message {
   isTranscript?: boolean;
 }
 
-const MOBILE_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // Remember mobile login for 30 days
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // Remember login for 30 days
 
-function hasValidMobileSession(profile: UserProfileData): boolean {
+function hasValidSession(profile: UserProfileData): boolean {
   if (!profile.isLoggedIn) return false;
   if (profile.loginExpiresAt && Date.now() > profile.loginExpiresAt) return false;
   return true;
@@ -218,17 +218,17 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState<'home' | 'chat' | 'profile' | 'login'>(() => {
-    // In mobile app (Capacitor/PWA), open Login once, then remember the user for 30 days.
-    if (isMobileApp() && hasValidMobileSession(userProfile)) {
+    // Open Login on first visit/launch; once logged in, remember the user for 30 days on both app & web.
+    if (hasValidSession(userProfile)) {
       return 'home';
     }
-    // On first mobile launch (or expired/logged-out) and always on the website, open Login first.
     return 'login';
   });
 
   const [uiLang, setUiLang] = useState<Lang>('kn');
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [weatherData, setWeatherData] = useState<WeatherData | null>(null);
+  const [isRefreshingWeather, setIsRefreshingWeather] = useState(false);
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
@@ -258,9 +258,10 @@ export default function App() {
   const speech = useSpeechRecognition();
   const t = translations[uiLang];
 
-  // Fetch real-time WeatherAPI data using user's location
-  useEffect(() => {
-    fetchLiveWeather(userProfile.location || 'Dharwad').then(data => {
+  const refreshWeather = useCallback(async (loc?: string) => {
+    setIsRefreshingWeather(true);
+    try {
+      const data = await fetchLiveWeather(loc || userProfile.location || 'Dharwad');
       setWeatherData(data);
       setAppState(prev => ({
         ...prev,
@@ -269,8 +270,15 @@ export default function App() {
           forecastRain72h: data.forecastRain72h
         }
       }));
-    });
+    } finally {
+      setIsRefreshingWeather(false);
+    }
   }, [userProfile.location]);
+
+  // Fetch real-time weather data using user's location
+  useEffect(() => {
+    refreshWeather(userProfile.location || 'Dharwad');
+  }, [userProfile.location, refreshWeather]);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -441,7 +449,7 @@ export default function App() {
     const rememberedUser: UserProfileData = {
       ...updatedUser,
       isLoggedIn: true,
-      loginExpiresAt: Date.now() + MOBILE_SESSION_TTL_MS,
+      loginExpiresAt: Date.now() + SESSION_TTL_MS,
     };
     setUserProfile(rememberedUser);
     localStorage.setItem('holamaatu_user', JSON.stringify(rememberedUser));
@@ -576,6 +584,8 @@ export default function App() {
               onUpdateStage={handleUpdateStage}
               onUpdateSowingDate={handleUpdateSowingDate}
               weatherData={weatherData}
+              onRefreshWeather={() => refreshWeather()}
+              isRefreshingWeather={isRefreshingWeather}
             />
           )}
 

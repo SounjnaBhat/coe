@@ -19,6 +19,8 @@ interface HomePageProps {
   onUpdateStage?: (stage: string) => void;
   onUpdateSowingDate?: (date: string) => void;
   weatherData: WeatherData | null;
+  onRefreshWeather?: () => void;
+  isRefreshingWeather?: boolean;
 }
 
 const CROP_STAGES = [
@@ -29,7 +31,6 @@ const CROP_STAGES = [
     rangeEn: '0-15d',
     rangeKn: '0-15 ದಿನ',
     stageValue: 'Sowing',
-    matches: ['sowing', 'seedling', '0-15', 'ಬಿತ್ತನೆ', 'ಸಸಿ']
   },
   {
     key: 'vegetative',
@@ -38,7 +39,6 @@ const CROP_STAGES = [
     rangeEn: '15-45d',
     rangeKn: '15-45 ದಿನ',
     stageValue: '30 days',
-    matches: ['vegetative', 'growth', '15-45', '30 days', 'v4', 'v6', 'ಬೆಳವಣಿಗೆ', '30']
   },
   {
     key: 'flowering',
@@ -47,7 +47,6 @@ const CROP_STAGES = [
     rangeEn: '45-65d',
     rangeKn: '45-65 ದಿನ',
     stageValue: '45 days',
-    matches: ['flowering', 'tasseling', 'silking', '45-65', '45 days', 'ಹೂವು', 'ತೆನೆ']
   },
   {
     key: 'maturity',
@@ -56,7 +55,6 @@ const CROP_STAGES = [
     rangeEn: '65-90d+',
     rangeKn: '65-90+ ದಿನ',
     stageValue: '60 days',
-    matches: ['grain', 'filling', 'maturity', 'harvest', '60 days', '65-90', 'ಕಾಳು', 'ಕೊಯ್ಲು']
   }
 ];
 
@@ -64,7 +62,6 @@ function getActiveStageIndex(stageStr?: string): number {
   if (!stageStr) return 0;
   const s = stageStr.toLowerCase().trim();
 
-  // 1. Direct keywords
   if (s.includes('sow') || s.includes('seed') || s.includes('0-15') || s.includes('0 - 15') || s.includes('ಬಿತ್ತನೆ') || s.includes('ಸಸಿ')) {
     return 0;
   }
@@ -78,7 +75,6 @@ function getActiveStageIndex(stageStr?: string): number {
     return 1;
   }
 
-  // 2. Fallback: parse numeric days
   const match = s.match(/(\d+)/);
   if (match) {
     const days = parseInt(match[1], 10);
@@ -91,10 +87,21 @@ function getActiveStageIndex(stageStr?: string): number {
   return 0;
 }
 
-export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, onUpdateSowingDate, weatherData }: HomePageProps) {
+export function HomePage({
+  user,
+  lang,
+  onNavigate,
+  onAskTopic,
+  onUpdateStage,
+  onUpdateSowingDate,
+  weatherData,
+  onRefreshWeather,
+  isRefreshingWeather
+}: HomePageProps) {
   const t = translations[lang];
   const rain72h = weatherData?.forecastRain72h ?? 0;
   const activeStageIdx = getActiveStageIndex(user.stage);
+  const timelineFillPercent = (activeStageIdx / (CROP_STAGES.length - 1)) * 100;
 
   const quickActions = [
     {
@@ -103,7 +110,7 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
       desc: t.homeActionIrrigationDesc,
       icon: 'ti-droplet-filled',
       iconColor: '#0284c7',
-      bgGradient: 'linear-gradient(135deg, rgba(2, 132, 199, 0.1), rgba(2, 132, 199, 0.02))',
+      accentClass: 'accent-blue',
       query: lang === 'kn' ? 'ಇಂದು ನೀರು ಹಾಕಬೇಕಾ?' : 'Should I irrigate today?'
     },
     {
@@ -112,7 +119,7 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
       desc: t.homeActionPestDesc,
       icon: 'ti-bug-filled',
       iconColor: '#dc2626',
-      bgGradient: 'linear-gradient(135deg, rgba(220, 38, 38, 0.1), rgba(220, 38, 38, 0.02))',
+      accentClass: 'accent-red',
       query: lang === 'kn' ? 'ಲದ್ದಿ ಹುಳು ಕೀಟ ನಿಯಂತ್ರಣ ಹೇಗೆ?' : 'How to control Fall Armyworm pest?'
     },
     {
@@ -121,7 +128,7 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
       desc: t.homeActionFertilizerDesc,
       icon: 'ti-flask-2-filled',
       iconColor: '#7c3aed',
-      bgGradient: 'linear-gradient(135deg, rgba(124, 58, 237, 0.1), rgba(124, 58, 237, 0.02))',
+      accentClass: 'accent-purple',
       query: lang === 'kn' ? 'ಮೆಕ್ಕೆಜೋಳಕ್ಕೆ ರಸಗೊಬ್ಬರ ಪ್ರಮಾಣ ಎಷ್ಟು?' : 'What is the fertilizer dose for maize?'
     },
     {
@@ -130,29 +137,29 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
       desc: t.homeActionWeatherDesc,
       icon: 'ti-cloud-rain',
       iconColor: '#059669',
-      bgGradient: 'linear-gradient(135deg, rgba(5, 150, 105, 0.1), rgba(5, 150, 105, 0.02))',
+      accentClass: 'accent-emerald',
       query: lang === 'kn' ? 'ಮುಂದಿನ 3 ದಿನಗಳ ಮಳೆ ಮುನ್ಸೂಚನೆ ಏನು?' : 'What is the rain forecast for next 72 hours?'
     }
   ];
 
   return (
     <div className="home-container">
-      {/* ── Welcome Hero Banner ── */}
-      <div className="home-banner-card">
+      {/* ── Emerald & Maize Gold Welcome Hero Banner ── */}
+      <div className="home-banner-card home-banner-emerald">
         <div className="home-banner-content">
           <div className="home-badge-row">
-            <span className="home-location-pill">
+            <span className="home-hero-pill">
               <i className="ti ti-map-pin" /> {localizeLocation(weatherData?.location || user.location, lang)}
             </span>
-            <span className="home-stage-pill">
+            <span className="home-hero-pill">
               🌽 {localizeStage(user.stage, lang)}
             </span>
             {user.soil && (
-              <span className="home-soil-pill">
+              <span className="home-hero-pill">
                 🌱 {localizeSoil(user.soil, lang)}
               </span>
             )}
-            <span className="home-live-pill">
+            <span className="home-hero-pill live">
               <span className="live-dot" /> {t.liveWeatherActive}
             </span>
           </div>
@@ -163,7 +170,7 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
           <p className="home-welcome-sub">{t.homeSubtitle}</p>
         </div>
 
-        {/* Big Interactive "Ask Holamaatu Advisor" CTA */}
+        {/* Interactive "Ask Holamaatu Advisor" Voice & Text CTA */}
         <div className="home-ask-cta" onClick={() => onNavigate('chat')} role="button" tabIndex={0}>
           <div className="home-ask-cta-left">
             <div className="home-cta-icon-circle">
@@ -188,11 +195,24 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
           <div className="home-card-header">
             <h4>
               <i className="ti ti-cloud-storm" style={{ color: '#0284c7' }} />
-              {t.homeWeatherTitle} — {localizeLocation(weatherData?.location || 'Dharwad', lang)}
+              {t.homeWeatherTitle} — {localizeLocation(weatherData?.location || user.location || 'Dharwad', lang)}
             </h4>
-            <span className={`home-status-badge ${rain72h > 5 ? 'rainy' : 'sunny'}`}>
-              {rain72h > 5 ? t.weatherRainAlert : t.weatherDryConditions}
-            </span>
+            <div className="weather-header-actions">
+              {onRefreshWeather && (
+                <button
+                  type="button"
+                  onClick={onRefreshWeather}
+                  className="weather-refresh-btn"
+                  disabled={isRefreshingWeather}
+                  title={lang === 'kn' ? 'ಹವಾಮಾನ ನವೀಕರಿಸಿ' : 'Refresh live weather'}
+                >
+                  <i className={`ti ti-refresh ${isRefreshingWeather ? 'spin-icon' : ''}`} />
+                </button>
+              )}
+              <span className={`home-status-badge ${rain72h > 5 ? 'rainy' : 'sunny'}`}>
+                {rain72h > 5 ? t.weatherRainAlert : t.weatherDryConditions}
+              </span>
+            </div>
           </div>
 
           {weatherData ? (
@@ -209,6 +229,13 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
                     <div className="weather-condition-desc">
                       {localizeWeatherCondition(weatherData.conditionText, lang)}
                     </div>
+                    {weatherData.lastUpdated && (
+                      <div className="weather-updated-meta">
+                        {weatherData.source === 'live'
+                          ? (lang === 'kn' ? `ನೇರ ಮಾಹಿತಿ • ${weatherData.lastUpdated}` : `Live • ${weatherData.lastUpdated}`)
+                          : (lang === 'kn' ? 'ಸಂಗ್ರಹಿಸಿದ ಮಾಹಿತಿ' : 'Cached data')}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -250,7 +277,7 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
             </div>
           ) : (
             <div className="weather-loading-state">
-              <i className="ti ti-loader animate-spin" /> {lang === 'kn' ? 'ನೇರ ಹವಾಮಾನ ಮಾಹಿತಿ ಪಡೆಯಲಾಗುತ್ತಿದೆ...' : 'Loading live Dharwad weather...'}
+              <i className="ti ti-loader spin-icon" /> {lang === 'kn' ? 'ನೇರ ಹವಾಮಾನ ಮಾಹಿತಿ ಪಡೆಯಲಾಗುತ್ತಿದೆ...' : 'Loading live weather...'}
             </div>
           )}
         </div>
@@ -298,42 +325,47 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
                 <span className="sowing-helper-note">
                   {lang === 'kn'
                     ? '💡 ಬಿತ್ತನೆ ದಿನಾಂಕ ಆರಿಸಿದರೆ ಬೆಳೆ ಹಂತ ತಾನಾಗಿಯೇ ಲೆಕ್ಕಾಚಾರವಾಗುತ್ತದೆ.'
-                    : '💡 Sowing date automatically calculates the days elapsed & crop phase.'}
+                    : '💡 Sowing date automatically calculates days elapsed & crop phase.'}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Dynamic Interactive Crop Timeline */}
-          <div className="home-timeline">
-            {CROP_STAGES.map((stageItem, idx) => {
-              const isCurrent = idx === activeStageIdx;
-              const isCompleted = idx < activeStageIdx;
-              let stepClass = 'timeline-step';
-              if (isCurrent) stepClass += ' current';
-              else if (isCompleted) stepClass += ' completed';
+          {/* Dynamic Interactive Crop Timeline with Progress Track */}
+          <div className="home-timeline-wrapper">
+            <div className="home-timeline-track">
+              <div className="home-timeline-fill" style={{ width: `${timelineFillPercent}%` }} />
+            </div>
+            <div className="home-timeline">
+              {CROP_STAGES.map((stageItem, idx) => {
+                const isCurrent = idx === activeStageIdx;
+                const isCompleted = idx < activeStageIdx;
+                let stepClass = 'timeline-step';
+                if (isCurrent) stepClass += ' current';
+                else if (isCompleted) stepClass += ' completed';
 
-              return (
-                <div
-                  key={stageItem.key}
-                  className={stepClass}
-                  onClick={() => onUpdateStage && onUpdateStage(stageItem.stageValue)}
-                  role="button"
-                  tabIndex={0}
-                  title={lang === 'kn' ? `ಕ್ಲಿಕ್ ಮಾಡಿ: ${stageItem.kn} ಹಂತಕ್ಕೆ ಬದಲಾಯಿಸಿ` : `Click to select ${stageItem.en} stage`}
-                >
-                  <span className="step-dot">
-                    {isCurrent && <span className="step-dot-pulse" />}
-                    {isCompleted && <span className="step-dot-check">✓</span>}
-                  </span>
-                  <span className="step-label">
-                    {lang === 'kn' ? stageItem.kn : stageItem.en}
-                    <br />
-                    <small>{lang === 'kn' ? stageItem.rangeKn : stageItem.rangeEn}</small>
-                  </span>
-                </div>
-              );
-            })}
+                return (
+                  <div
+                    key={stageItem.key}
+                    className={stepClass}
+                    onClick={() => onUpdateStage && onUpdateStage(stageItem.stageValue)}
+                    role="button"
+                    tabIndex={0}
+                    title={lang === 'kn' ? `ಕ್ಲಿಕ್ ಮಾಡಿ: ${stageItem.kn} ಹಂತಕ್ಕೆ ಬದಲಾಯಿಸಿ` : `Click to select ${stageItem.en} stage`}
+                  >
+                    <span className="step-dot">
+                      {isCurrent && <span className="step-dot-pulse" />}
+                      {isCompleted && <span className="step-dot-check">✓</span>}
+                    </span>
+                    <span className="step-label">
+                      {lang === 'kn' ? stageItem.kn : stageItem.en}
+                      <br />
+                      <small>{lang === 'kn' ? stageItem.rangeKn : stageItem.rangeEn}</small>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
@@ -346,13 +378,12 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
         {quickActions.map(act => (
           <div
             key={act.id}
-            className="home-action-card"
-            style={{ background: act.bgGradient }}
+            className={`home-action-card ${act.accentClass}`}
             onClick={() => onAskTopic(act.query)}
             role="button"
             tabIndex={0}
           >
-            <div className="home-action-icon" style={{ background: `${act.iconColor}22`, color: act.iconColor }}>
+            <div className="home-action-icon" style={{ background: `${act.iconColor}1c`, color: act.iconColor }}>
               <i className={`ti ${act.icon}`} />
             </div>
             <div className="home-action-info">
@@ -373,7 +404,7 @@ export function HomePage({ user, lang, onNavigate, onAskTopic, onUpdateStage, on
           <li>
             <div className="tip-badge blue">💧 {lang === 'kn' ? 'ನೀರಾವರಿ' : 'Irrigation'}</div>
             <div className="tip-text">
-              {lang === 'kn' 
+              {lang === 'kn'
                 ? 'ತೆನೆ ಮತ್ತು ಹೂವು ಬಿಡುವ ಹಂತದಲ್ಲಿ ನೀರು ಅತ್ಯಗತ್ಯ. ತೇವಾಂಶ ಕಡಿಮೆಯಾಗದಂತೆ ನೋಡಿಕೊಳ್ಳಿ.'
                 : 'Flowering & tasseling is the most critical moisture-sensitive stage. Avoid water stress to maximize grain fill.'}
             </div>
