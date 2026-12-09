@@ -23,7 +23,7 @@ import {
   localizeWeatherCondition,
   calculateStageFromSowingDate
 } from './translations';
-import { syncFarmerProfile, fetchFarmerProfile, logChatMessage } from './supabase';
+import { syncFarmerProfile, fetchFarmerProfile, logChatMessage, signOutSupabase } from './supabase';
 import { fetchLiveWeather, type WeatherData } from './weather';
 import { Capacitor } from '@capacitor/core';
 
@@ -208,6 +208,7 @@ export default function App() {
     return {
       farmerId: '',
       name: '',
+      email: '',
       phone: '',
       location: 'Dharwad',
       stage: 'Sowing',
@@ -226,6 +227,16 @@ export default function App() {
   });
 
   const [uiLang, setUiLang] = useState<Lang>('kn');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('holamaatu_theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+      if (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        return 'dark';
+      }
+    } catch {}
+    return 'light';
+  });
   const [isOnline, setIsOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [weatherData, setWeatherData] = useState<WeatherData | null>(null);
   const [isRefreshingWeather, setIsRefreshingWeather] = useState(false);
@@ -254,6 +265,14 @@ export default function App() {
   useEffect(() => {
     setAppState(prev => ({ ...prev, lang: uiLang }));
   }, [uiLang]);
+
+  // Apply light/dark theme to root element
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('holamaatu_theme', theme);
+    } catch {}
+  }, [theme]);
 
   const speech = useSpeechRecognition();
   const t = translations[uiLang];
@@ -488,6 +507,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    signOutSupabase();
     const loggedOut: UserProfileData = {
       ...userProfile,
       isLoggedIn: false,
@@ -557,6 +577,15 @@ export default function App() {
               </button>
             )}
           </div>
+
+          <button
+            onClick={() => setTheme(tMode => tMode === 'dark' ? 'light' : 'dark')}
+            className="theme-toggle-btn"
+            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label="Toggle Dark Mode"
+          >
+            <i className={`ti ${theme === 'dark' ? 'ti-sun' : 'ti-moon'}`} />
+          </button>
 
           <button
             onClick={handleLangToggle}

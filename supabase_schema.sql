@@ -7,13 +7,18 @@
 CREATE TABLE IF NOT EXISTS public.farmers (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    email TEXT,
     phone TEXT,
     location TEXT DEFAULT 'Dharwad',
     stage TEXT DEFAULT '30 days',
     soil TEXT DEFAULT 'Black Soil',
+    sowing_date TEXT,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.farmers ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE public.farmers ADD COLUMN IF NOT EXISTS sowing_date TEXT;
 
 -- 2. Create 'chat_logs' table to persist farmer interactions
 CREATE TABLE IF NOT EXISTS public.chat_logs (

@@ -14,6 +14,7 @@ export function ProfilePage({ user, lang, onUpdateProfile, onLogout, weatherFeat
   const t = translations[lang];
 
   const [name, setName] = useState(user.name);
+  const [email, setEmail] = useState(user.email || '');
   const [phone, setPhone] = useState(user.phone);
   const [location, setLocation] = useState(user.location || 'Dharwad');
   const [sowingDate, setSowingDate] = useState(user.sowingDate || '');
@@ -34,6 +35,7 @@ export function ProfilePage({ user, lang, onUpdateProfile, onLogout, weatherFeat
     onUpdateProfile({
       ...user,
       name,
+      email,
       phone,
       location,
       sowingDate,
@@ -81,6 +83,16 @@ export function ProfilePage({ user, lang, onUpdateProfile, onLogout, weatherFeat
               onChange={(e) => setName(e.target.value)}
               placeholder={t.namePlaceholder}
               required
+            />
+          </div>
+
+          <div className="form-group">
+            <label>{t.emailLabel}</label>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder={t.emailPlaceholder}
             />
           </div>
 
